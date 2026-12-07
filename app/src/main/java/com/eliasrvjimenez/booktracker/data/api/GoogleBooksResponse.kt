@@ -20,9 +20,17 @@ data class VolumeInfo(
     @SerializedName("publishedDate") val publishedDate: String?,
     @SerializedName("description") val description: String?,
     @SerializedName("pageCount") val pageCount: Int?,
+    @SerializedName("printedPageCount") val printedPageCount: Int?,
     @SerializedName("categories") val categories: List<String>?,
     @SerializedName("imageLinks") val imageLinks: ImageLinks?
-)
+) {
+    val totalPageCount: Int
+        get() = when {
+            pageCount != null && pageCount > 0 -> pageCount
+            printedPageCount != null && printedPageCount > 0 -> printedPageCount
+            else -> 0
+        }
+}
 
 data class ImageLinks(
     @SerializedName("smallThumbnail") val smallThumbnail: String?,

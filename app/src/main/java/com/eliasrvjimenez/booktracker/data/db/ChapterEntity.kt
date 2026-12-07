@@ -22,6 +22,7 @@ data class ChapterEntity(
     val bookId: String,
     val chapterNumber: Int,
     val title: String,
-    val startPage: Int,
-    val endPage: Int
+    val startPage: Int = 0,
+    val endPage: Int = 0,
+    val isCustomized: Boolean = false
 )

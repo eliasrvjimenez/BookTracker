@@ -1,6 +1,7 @@
 package com.eliasrvjimenez.booktracker.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,6 +13,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -46,6 +49,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -58,6 +62,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.eliasrvjimenez.booktracker.data.db.BookEntity
+import com.eliasrvjimenez.booktracker.data.db.ChapterEntity
 import com.eliasrvjimenez.booktracker.data.db.ReadingStatus
 import com.eliasrvjimenez.booktracker.ui.BookViewModel
 
@@ -77,6 +82,8 @@ fun BookDetailScreen(
     val progressInfo by viewModel.progressInfo.collectAsState()
 
     var showUpdatePageDialog by remember { mutableStateOf(false) }
+    var showEditStructureDialog by remember { mutableStateOf(false) }
+    var selectedChapterForEdit by remember { mutableStateOf<ChapterEntity?>(null) }
     var showDescriptionExpanded by remember { mutableStateOf(false) }
 
     Scaffold(
@@ -86,6 +93,11 @@ fun BookDetailScreen(
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                },
+                actions = {
+                    IconButton(onClick = { showEditStructureDialog = true }) {
+                        Icon(Icons.Default.Edit, contentDescription = "Edit Book Structure")
                     }
                 }
             )
@@ -172,7 +184,7 @@ fun BookDetailScreen(
 
                 Spacer(modifier = Modifier.height(24.dp))
 
-                // Requirement 3: Chapter & Page progress display card
+                // Chapter & Page progress display card
                 ElevatedCard(
                     modifier = Modifier.fillMaxWidth(),
                     colors = CardDefaults.elevatedCardColors(
@@ -213,17 +225,31 @@ fun BookDetailScreen(
                         Spacer(modifier = Modifier.height(12.dp))
 
                         progressInfo?.let { info ->
-                            Text(
-                                text = "${info.currentChapterTitle} • Page ${info.pageInChapter} of ${info.totalPagesInChapter}",
-                                style = MaterialTheme.typography.bodyLarge,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                            Text(
-                                text = "Overall: Page ${info.overallPage} of ${info.totalPages} pages",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
-                            )
+                            if (info.isCustomized) {
+                                Text(
+                                    text = "${info.currentChapterTitle} • Page ${info.pageInChapter} of ${info.totalPagesInChapter}",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                                Text(
+                                    text = "Overall: Page ${info.overallPage} of ${info.totalPages} pages",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                                )
+                            } else {
+                                Text(
+                                    text = "${info.currentChapterTitle} (Estimated)",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                                Text(
+                                    text = "Overall: Page ${info.overallPage} of ${info.totalPages} pages",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.9f)
+                                )
+                            }
 
                             Spacer(modifier = Modifier.height(12.dp))
 
@@ -243,7 +269,7 @@ fun BookDetailScreen(
 
                 Spacer(modifier = Modifier.height(20.dp))
 
-                // Requirement 2: Summary / Overview Card
+                // Summary / Overview Card
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp)
@@ -270,8 +296,12 @@ fun BookDetailScreen(
                                 .padding(vertical = 8.dp),
                             horizontalArrangement = Arrangement.SpaceAround
                         ) {
-                            StatBox(label = "Total Pages", value = "${currentBook.totalPages}")
-                            StatBox(label = "Total Chapters", value = "${currentBook.totalChapters}")
+                            Box(modifier = Modifier.clickable { showEditStructureDialog = true }) {
+                                StatBox(label = "Total Pages (tap to edit)", value = "${currentBook.totalPages}")
+                            }
+                            Box(modifier = Modifier.clickable { showEditStructureDialog = true }) {
+                                StatBox(label = "Total Chapters (tap to edit)", value = "${currentBook.totalChapters}")
+                            }
                         }
 
                         Spacer(modifier = Modifier.height(8.dp))
@@ -293,19 +323,37 @@ fun BookDetailScreen(
                     shape = RoundedCornerShape(12.dp)
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
-                        Text(
-                            text = "Chapters Breakdown",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Chapters Breakdown",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Row {
+                                TextButton(onClick = { viewModel.autoEstimateEqualChapters(currentBook.id) }) {
+                                    Text("Auto-Split", style = MaterialTheme.typography.labelMedium)
+                                }
+                                TextButton(onClick = { showEditStructureDialog = true }) {
+                                    Text("Edit Count", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                        }
                         Spacer(modifier = Modifier.height(8.dp))
 
                         chapters.forEach { chapter ->
                             val isCurrentChapter = progressInfo?.currentChapterNumber == chapter.chapterNumber
+                            val isRangeSet = chapter.isCustomized && chapter.startPage > 0
+                            val chLength = if (isRangeSet) (chapter.endPage - chapter.startPage + 1).coerceAtLeast(1) else 0
+
                             Surface(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(vertical = 4.dp),
+                                    .padding(vertical = 4.dp)
+                                    .clickable { selectedChapterForEdit = chapter },
                                 shape = RoundedCornerShape(8.dp),
                                 color = if (isCurrentChapter) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant
                             ) {
@@ -319,21 +367,31 @@ fun BookDetailScreen(
                                     Column {
                                         Text(
                                             text = "${chapter.chapterNumber}. ${chapter.title}",
-                                            fontWeight = if (isCurrentChapter) FontWeight.Bold else FontWeight.Normal,
+                                            fontWeight = if (isCurrentChapter) FontWeight.Bold else FontWeight.SemiBold,
                                             style = MaterialTheme.typography.bodyMedium
                                         )
                                         Text(
-                                            text = "Pages ${chapter.startPage} – ${chapter.endPage}",
+                                            text = if (isRangeSet) "Pages ${chapter.startPage} – ${chapter.endPage} ($chLength pages)" else "Page range unset • Tap to set",
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            color = if (isRangeSet) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary
                                         )
                                     }
-                                    if (isCurrentChapter) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (isCurrentChapter) {
+                                            Icon(
+                                                Icons.Default.Star,
+                                                contentDescription = "Current Chapter",
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier
+                                                    .size(20.dp)
+                                                    .padding(end = 4.dp)
+                                            )
+                                        }
                                         Icon(
-                                            Icons.Default.Star,
-                                            contentDescription = "Current Chapter",
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(20.dp)
+                                            Icons.Default.Edit,
+                                            contentDescription = "Edit Chapter",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(16.dp)
                                         )
                                     }
                                 }
@@ -353,8 +411,113 @@ fun BookDetailScreen(
                     }
                 )
             }
+
+            if (showEditStructureDialog) {
+                EditBookStructureDialog(
+                    book = currentBook,
+                    onDismiss = { showEditStructureDialog = false },
+                    onConfirm = { newPages, newChapters ->
+                        viewModel.updateBookStructure(currentBook.id, newPages, newChapters)
+                        showEditStructureDialog = false
+                    }
+                )
+            }
+
+            selectedChapterForEdit?.let { targetChapter ->
+                EditSingleChapterDialog(
+                    chapter = targetChapter,
+                    allChapters = chapters,
+                    onDismiss = { selectedChapterForEdit = null },
+                    onConfirm = { updatedChapterList ->
+                        viewModel.saveChapters(currentBook.id, updatedChapterList)
+                        selectedChapterForEdit = null
+                    }
+                )
+            }
         }
     }
+}
+
+@Composable
+fun EditSingleChapterDialog(
+    chapter: ChapterEntity,
+    allChapters: List<ChapterEntity>,
+    onDismiss: () -> Unit,
+    onConfirm: (List<ChapterEntity>) -> Unit
+) {
+    var titleText by remember { mutableStateOf(chapter.title) }
+    var startPageText by remember { mutableStateOf(if (chapter.startPage > 0) chapter.startPage.toString() else "") }
+    var endPageText by remember { mutableStateOf(if (chapter.endPage > 0) chapter.endPage.toString() else "") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Set Pages for Chapter ${chapter.chapterNumber}") },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = titleText,
+                    onValueChange = { titleText = it },
+                    label = { Text("Chapter Title") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    OutlinedTextField(
+                        value = startPageText,
+                        onValueChange = { startPageText = it.filter { c -> c.isDigit() } },
+                        label = { Text("Start Page") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+
+                    OutlinedTextField(
+                        value = endPageText,
+                        onValueChange = { endPageText = it.filter { c -> c.isDigit() } },
+                        label = { Text("End Page") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val newStart = startPageText.toIntOrNull() ?: 0
+                    val newEnd = endPageText.toIntOrNull() ?: newStart
+
+                    val updatedList = allChapters.map { item ->
+                        if (item.id == chapter.id || item.chapterNumber == chapter.chapterNumber) {
+                            item.copy(
+                                title = titleText.ifBlank { "Chapter ${chapter.chapterNumber}" },
+                                startPage = newStart,
+                                endPage = newEnd,
+                                isCustomized = (newStart > 0 && newEnd >= newStart)
+                            )
+                        } else {
+                            item
+                        }
+                    }
+                    onConfirm(updatedList)
+                }
+            ) {
+                Text("Save")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
 }
 
 @Composable
@@ -430,6 +593,67 @@ fun UpdatePageProgressDialog(
                 }
             ) {
                 Text("Save")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
+}
+
+@Composable
+fun EditBookStructureDialog(
+    book: BookEntity,
+    onDismiss: () -> Unit,
+    onConfirm: (Int, Int) -> Unit
+) {
+    var totalPagesText by remember { mutableStateOf(book.totalPages.toString()) }
+    var totalChaptersText by remember { mutableStateOf(book.totalChapters.toString()) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Edit Pages & Chapters") },
+        text = {
+            Column {
+                Text(
+                    text = book.title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Spacer(modifier = Modifier.height(16.dp))
+
+                OutlinedTextField(
+                    value = totalPagesText,
+                    onValueChange = { input -> totalPagesText = input.filter { it.isDigit() } },
+                    label = { Text("Total Pages in Book") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                OutlinedTextField(
+                    value = totalChaptersText,
+                    onValueChange = { input -> totalChaptersText = input.filter { it.isDigit() } },
+                    label = { Text("Total Chapters in Book") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val pages = totalPagesText.toIntOrNull()?.coerceAtLeast(1) ?: book.totalPages
+                    val chapters = totalChaptersText.toIntOrNull()?.coerceAtLeast(1) ?: book.totalChapters
+                    onConfirm(pages, chapters)
+                }
+            ) {
+                Text("Update Structure")
             }
         },
         dismissButton = {

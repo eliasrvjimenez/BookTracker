@@ -1,5 +1,6 @@
 package com.eliasrvjimenez.booktracker.ui.screens
 
+import android.util.Log
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -51,6 +52,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
@@ -77,7 +79,7 @@ fun SearchScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Search Google Books") },
+                title = { Text("Search Books") },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
@@ -163,7 +165,10 @@ fun SearchScreen(
                     items(searchResults, key = { it.id }) { volume ->
                         SearchResultCard(
                             volumeItem = volume,
-                            onAddClick = { selectedVolumeForAdd = volume }
+                            onAddClick = {
+                                Log.d("BookTrackerDebug", "Plus clicked for volume id=${volume.id}, title='${volume.volumeInfo?.title}', totalPageCount=${volume.volumeInfo?.totalPageCount}")
+                                selectedVolumeForAdd = volume
+                            }
                         )
                     }
                 }
@@ -175,8 +180,9 @@ fun SearchScreen(
         AddBookDialog(
             volumeItem = volume,
             onDismiss = { selectedVolumeForAdd = null },
-            onConfirm = { status, chapters ->
-                viewModel.addBookToLibrary(volume, status, chapters) {
+            onConfirm = { status, pages, chapters ->
+                Log.d("BookTrackerDebug", "Dialog confirmed: pages=$pages, chapters=$chapters, status=$status")
+                viewModel.addBookToLibrary(volume, status, pages, chapters) {
                     selectedVolumeForAdd = null
                     onBookAdded(volume.id)
                 }
@@ -193,7 +199,7 @@ fun SearchResultCard(
     val info = volumeItem.volumeInfo
     val title = info?.title ?: "Unknown Title"
     val authors = info?.authors?.joinToString(", ") ?: "Unknown Author"
-    val pages = info?.pageCount ?: 0
+    val pages = info?.totalPageCount ?: 0
     val coverUrl = info?.imageLinks?.thumbnail?.replace("http://", "https://")
         ?: info?.imageLinks?.smallThumbnail?.replace("http://", "https://") ?: ""
 
@@ -274,10 +280,24 @@ fun SearchResultCard(
 fun AddBookDialog(
     volumeItem: VolumeItem,
     onDismiss: () -> Unit,
-    onConfirm: (ReadingStatus, Int) -> Unit
+    onConfirm: (ReadingStatus, Int, Int) -> Unit
 ) {
-    var selectedStatus by remember { mutableStateOf(ReadingStatus.READING) }
-    var chapterCountText by remember { mutableStateOf("10") }
+    val initialPages = volumeItem.volumeInfo?.totalPageCount ?: 0
+    Log.d("BookTrackerDebug", "AddBookDialog composition for item id=${volumeItem.id}, title='${volumeItem.volumeInfo?.title}', initialPages=$initialPages")
+
+    var selectedStatus by remember(volumeItem.id) {
+        mutableStateOf(ReadingStatus.READING)
+    }
+
+    var pageCountText by remember(volumeItem.id) {
+        mutableStateOf(if (initialPages > 0) initialPages.toString() else "300")
+    }
+
+    var chapterCountText by remember(volumeItem.id) {
+        val p = if (initialPages > 0) initialPages else 300
+        val estCh = (p / 20).coerceIn(5, 30)
+        mutableStateOf(estCh.toString())
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -336,9 +356,29 @@ fun AddBookDialog(
                 Spacer(modifier = Modifier.height(16.dp))
 
                 OutlinedTextField(
+                    value = pageCountText,
+                    onValueChange = { input ->
+                        val clean = input.filter { it.isDigit() }
+                        pageCountText = clean
+                        clean.toIntOrNull()?.let { p ->
+                            if (p > 0) {
+                                chapterCountText = (p / 20).coerceIn(5, 50).toString()
+                            }
+                        }
+                    },
+                    label = { Text("Total Pages") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                OutlinedTextField(
                     value = chapterCountText,
                     onValueChange = { chapterCountText = it.filter { char -> char.isDigit() } },
-                    label = { Text("Estimated Chapter Count") },
+                    label = { Text("Total Chapters") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -347,8 +387,9 @@ fun AddBookDialog(
         confirmButton = {
             Button(
                 onClick = {
+                    val pages = pageCountText.toIntOrNull()?.coerceAtLeast(1) ?: (if (initialPages > 0) initialPages else 250)
                     val chapters = chapterCountText.toIntOrNull()?.coerceAtLeast(1) ?: 10
-                    onConfirm(selectedStatus, chapters)
+                    onConfirm(selectedStatus, pages, chapters)
                 }
             ) {
                 Text("Add")

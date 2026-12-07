@@ -1,5 +1,6 @@
 package com.eliasrvjimenez.booktracker.data.repository
 
+import android.util.Log
 import com.eliasrvjimenez.booktracker.data.api.GoogleBooksApi
 import com.eliasrvjimenez.booktracker.data.api.ImageLinks
 import com.eliasrvjimenez.booktracker.data.api.OpenLibraryApi
@@ -18,7 +19,8 @@ data class ChapterProgressInfo(
     val totalPagesInChapter: Int,
     val overallPage: Int,
     val totalPages: Int,
-    val progressPercentage: Float
+    val progressPercentage: Float,
+    val isCustomized: Boolean
 )
 
 class BookRepository(
@@ -36,27 +38,40 @@ class BookRepository(
     fun getChaptersForBook(bookId: String): Flow<List<ChapterEntity>> = dao.getChaptersForBook(bookId)
 
     suspend fun searchRemoteBooks(query: String): Result<List<VolumeItem>> {
+        Log.d("BookTrackerDebug", "searchRemoteBooks starting for query: '$query'")
         return try {
             val response = api.searchBooks(query)
+            Log.d("BookTrackerDebug", "GoogleBooksApi response code: ${response.code()}")
             if (response.isSuccessful) {
                 val items = response.body()?.items ?: emptyList()
+                Log.d("BookTrackerDebug", "GoogleBooksApi returned ${items.size} items")
+                items.forEachIndexed { idx, item ->
+                    Log.d("BookTrackerDebug", "  GoogleBook [$idx]: id=${item.id}, title='${item.volumeInfo?.title}', totalPageCount=${item.volumeInfo?.totalPageCount}")
+                }
                 Result.success(items)
             } else {
-                // If Google Books API fails (e.g. HTTP 429 Too Many Requests), fallback to Open Library API
+                val errBody = response.errorBody()?.string() ?: "No error body"
+                Log.w("BookTrackerDebug", "GoogleBooksApi failed with HTTP ${response.code()}: $errBody, falling back to OpenLibrary")
                 searchOpenLibraryFallback(query)
             }
         } catch (e: Exception) {
-            // Network or exception fallback to Open Library
+            Log.e("BookTrackerDebug", "GoogleBooksApi exception: ${e.localizedMessage}, falling back to OpenLibrary")
             searchOpenLibraryFallback(query)
         }
     }
 
     private suspend fun searchOpenLibraryFallback(query: String): Result<List<VolumeItem>> {
+        Log.d("BookTrackerDebug", "searchOpenLibraryFallback starting for query: '$query'")
         return try {
             val response = openLibraryApi.searchBooks(query)
+            Log.d("BookTrackerDebug", "OpenLibraryApi response code: ${response.code()}")
             if (response.isSuccessful) {
                 val docs = response.body()?.docs ?: emptyList()
-                val items = docs.map { doc ->
+                Log.d("BookTrackerDebug", "OpenLibraryApi returned ${docs.size} docs")
+                val items = docs.mapIndexed { idx, doc ->
+                    val pageCount = doc.numberOfPagesMedian ?: doc.numberOfPages ?: 0
+                    Log.d("BookTrackerDebug", "  OpenLib doc [$idx]: key=${doc.key}, title='${doc.title}', numPagesMedian=${doc.numberOfPagesMedian}, numPages=${doc.numberOfPages} -> resolved pageCount=$pageCount")
+
                     val coverUrl = if (doc.coverI != null) {
                         "https://covers.openlibrary.org/b/id/${doc.coverI}-M.jpg"
                     } else ""
@@ -69,7 +84,8 @@ class BookRepository(
                             publisher = "Open Library",
                             publishedDate = null,
                             description = doc.firstSentence?.firstOrNull() ?: "Description provided via Open Library.",
-                            pageCount = doc.numberOfPagesMedian ?: 250,
+                            pageCount = if (pageCount > 0) pageCount else null,
+                            printedPageCount = if (pageCount > 0) pageCount else null,
                             categories = listOf("General"),
                             imageLinks = ImageLinks(
                                 smallThumbnail = coverUrl,
@@ -80,9 +96,12 @@ class BookRepository(
                 }
                 Result.success(items)
             } else {
+                val errBody = response.errorBody()?.string() ?: "No error body"
+                Log.e("BookTrackerDebug", "OpenLibraryApi failed with HTTP ${response.code()}: $errBody")
                 Result.failure(Exception("Search Error: ${response.code()} ${response.message()}"))
             }
         } catch (e: Exception) {
+            Log.e("BookTrackerDebug", "OpenLibraryApi exception: ${e.localizedMessage}")
             Result.failure(e)
         }
     }
@@ -90,10 +109,18 @@ class BookRepository(
     suspend fun addBookToLibrary(
         volumeItem: VolumeItem,
         status: ReadingStatus = ReadingStatus.WANT_TO_READ,
+        overridePages: Int = 0,
         estimatedChapters: Int = 10
     ): BookEntity {
         val info = volumeItem.volumeInfo
-        val pages = if (info?.pageCount != null && info.pageCount > 0) info.pageCount else 250
+        Log.d("BookTrackerDebug", "addBookToLibrary: title='${info?.title}', overridePages=$overridePages, info.totalPageCount=${info?.totalPageCount}, estimatedChapters=$estimatedChapters")
+
+        val pages = when {
+            overridePages > 0 -> overridePages
+            info?.totalPageCount != null && info.totalPageCount > 0 -> info.totalPageCount
+            else -> 250
+        }
+
         val cover = info?.imageLinks?.thumbnail?.replace("http://", "https://")
             ?: info?.imageLinks?.smallThumbnail?.replace("http://", "https://")
             ?: ""
@@ -137,6 +164,19 @@ class BookRepository(
         dao.updateBook(book.copy(readingStatus = newStatus, currentPage = newPage))
     }
 
+    suspend fun updateBookStructure(bookId: String, newTotalPages: Int, newTotalChapters: Int) {
+        val book = dao.getBookByIdOneShot(bookId) ?: return
+        val pages = newTotalPages.coerceAtLeast(1)
+        val chapters = newTotalChapters.coerceAtLeast(1)
+        val updatedBook = book.copy(
+            totalPages = pages,
+            totalChapters = chapters,
+            currentPage = book.currentPage.coerceAtMost(pages)
+        )
+        dao.updateBook(updatedBook)
+        generateDefaultChapters(bookId, pages, chapters)
+    }
+
     suspend fun deleteBook(book: BookEntity) {
         dao.deleteBook(book)
     }
@@ -145,8 +185,30 @@ class BookRepository(
         dao.deleteChaptersForBook(bookId)
         val chapters = mutableListOf<ChapterEntity>()
         val numChapters = if (totalChapters > 0) totalChapters else 1
+
+        for (i in 1..numChapters) {
+            chapters.add(
+                ChapterEntity(
+                    bookId = bookId,
+                    chapterNumber = i,
+                    title = "Chapter $i",
+                    startPage = 0,
+                    endPage = 0,
+                    isCustomized = false
+                )
+            )
+        }
+        dao.insertChapters(chapters)
+    }
+
+    suspend fun autoEstimateEqualChapters(bookId: String) {
+        val book = dao.getBookByIdOneShot(bookId) ?: return
+        val totalPages = book.totalPages
+        val numChapters = if (book.totalChapters > 0) book.totalChapters else 1
         val pagesPerChapter = (totalPages.toDouble() / numChapters).coerceAtLeast(1.0)
 
+        dao.deleteChaptersForBook(bookId)
+        val chapters = mutableListOf<ChapterEntity>()
         var currentStart = 1
         for (i in 1..numChapters) {
             val end = if (i == numChapters) totalPages else (currentStart + pagesPerChapter.toInt() - 1).coerceAtMost(totalPages)
@@ -156,7 +218,8 @@ class BookRepository(
                     chapterNumber = i,
                     title = "Chapter $i",
                     startPage = currentStart,
-                    endPage = end
+                    endPage = end,
+                    isCustomized = true
                 )
             )
             currentStart = end + 1
@@ -167,10 +230,12 @@ class BookRepository(
 
     suspend fun updateChapters(bookId: String, chapters: List<ChapterEntity>) {
         dao.deleteChaptersForBook(bookId)
-        dao.insertChapters(chapters)
+        val customizedChapters = chapters.map { it.copy(isCustomized = true) }
+        dao.insertChapters(customizedChapters)
         val updatedBook = dao.getBookByIdOneShot(bookId)
         if (updatedBook != null) {
-            dao.updateBook(updatedBook.copy(totalChapters = chapters.size))
+            val maxPage = customizedChapters.maxOfOrNull { it.endPage }?.takeIf { it > 0 } ?: updatedBook.totalPages
+            dao.updateBook(updatedBook.copy(totalChapters = customizedChapters.size, totalPages = maxPage))
         }
     }
 
@@ -179,15 +244,23 @@ class BookRepository(
         val totalP = if (book.totalPages > 0) book.totalPages else 1
         val progressPct = (currentP.toFloat() / totalP.toFloat()).coerceIn(0f, 1f)
 
-        if (chapters.isEmpty()) {
+        val hasCustomizedRanges = chapters.any { it.isCustomized && it.startPage > 0 }
+
+        if (!hasCustomizedRanges || chapters.isEmpty()) {
+            val numCh = if (book.totalChapters > 0) book.totalChapters else 1
+            val estimatedChIndex = ((((currentP.toDouble() - 1).coerceAtLeast(0.0) / totalP) * numCh).toInt() + 1).coerceIn(1, numCh)
+            val matchedCh = chapters.find { it.chapterNumber == estimatedChIndex }
+            val chTitle = matchedCh?.title ?: "Chapter $estimatedChIndex"
+
             return ChapterProgressInfo(
-                currentChapterNumber = 1,
-                currentChapterTitle = "Chapter 1",
-                pageInChapter = currentP,
-                totalPagesInChapter = totalP,
+                currentChapterNumber = estimatedChIndex,
+                currentChapterTitle = chTitle,
+                pageInChapter = 0,
+                totalPagesInChapter = 0,
                 overallPage = currentP,
                 totalPages = totalP,
-                progressPercentage = progressPct
+                progressPercentage = progressPct,
+                isCustomized = false
             )
         }
 
@@ -204,7 +277,8 @@ class BookRepository(
             totalPagesInChapter = chapterTotalPages,
             overallPage = currentP,
             totalPages = totalP,
-            progressPercentage = progressPct
+            progressPercentage = progressPct,
+            isCustomized = true
         )
     }
 }

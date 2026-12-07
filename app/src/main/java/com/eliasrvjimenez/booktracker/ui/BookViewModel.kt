@@ -103,9 +103,15 @@ class BookViewModel(application: Application) : AndroidViewModel(application) {
         _selectedBookId.value = bookId
     }
 
-    fun addBookToLibrary(volumeItem: VolumeItem, status: ReadingStatus, estimatedChapters: Int = 10, onComplete: () -> Unit = {}) {
+    fun addBookToLibrary(
+        volumeItem: VolumeItem,
+        status: ReadingStatus,
+        pages: Int = 0,
+        estimatedChapters: Int = 10,
+        onComplete: () -> Unit = {}
+    ) {
         viewModelScope.launch {
-            repository.addBookToLibrary(volumeItem, status, estimatedChapters)
+            repository.addBookToLibrary(volumeItem, status, pages, estimatedChapters)
             onComplete()
         }
     }
@@ -119,6 +125,18 @@ class BookViewModel(application: Application) : AndroidViewModel(application) {
     fun updateStatus(bookId: String, newStatus: ReadingStatus) {
         viewModelScope.launch {
             repository.updateBookStatus(bookId, newStatus)
+        }
+    }
+
+    fun updateBookStructure(bookId: String, totalPages: Int, totalChapters: Int) {
+        viewModelScope.launch {
+            repository.updateBookStructure(bookId, totalPages, totalChapters)
+        }
+    }
+
+    fun autoEstimateEqualChapters(bookId: String) {
+        viewModelScope.launch {
+            repository.autoEstimateEqualChapters(bookId)
         }
     }
 
