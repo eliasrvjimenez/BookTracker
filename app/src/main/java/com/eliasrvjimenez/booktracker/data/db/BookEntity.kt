@@ -20,5 +20,6 @@ data class BookEntity(
     val totalChapters: Int,
     val currentPage: Int,
     val readingStatus: ReadingStatus,
-    val addedTimestamp: Long = System.currentTimeMillis()
+    val addedTimestamp: Long = System.currentTimeMillis(),
+    val lastReadTimestamp: Long = System.currentTimeMillis()
 )

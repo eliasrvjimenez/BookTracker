@@ -22,6 +22,12 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
+enum class SortOption {
+    MOST_RECENT,
+    TITLE,
+    PAGES
+}
+
 class BookViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository: BookRepository
@@ -29,7 +35,7 @@ class BookViewModel(application: Application) : AndroidViewModel(application) {
     init {
         val database = BookDatabase.getDatabase(application)
         val api = GoogleBooksApi.create()
-        repository = BookRepository(api, database.bookDao())
+        repository = BookRepository(api, database.bookDao(), context = application)
     }
 
     val libraryBooks: StateFlow<List<BookEntity>> = repository.getAllBooks()
@@ -38,9 +44,17 @@ class BookViewModel(application: Application) : AndroidViewModel(application) {
     private val _selectedStatusFilter = MutableStateFlow<ReadingStatus?>(null)
     val selectedStatusFilter = _selectedStatusFilter.asStateFlow()
 
+    private val _sortOption = MutableStateFlow(SortOption.MOST_RECENT)
+    val sortOption = _sortOption.asStateFlow()
+
     @OptIn(ExperimentalCoroutinesApi::class)
-    val filteredBooks: StateFlow<List<BookEntity>> = combine(libraryBooks, _selectedStatusFilter) { books, status ->
-        if (status == null) books else books.filter { it.readingStatus == status }
+    val filteredAndSortedBooks: StateFlow<List<BookEntity>> = combine(libraryBooks, _selectedStatusFilter, _sortOption) { books, status, sort ->
+        val statusFiltered = if (status == null) books else books.filter { it.readingStatus == status }
+        when (sort) {
+            SortOption.MOST_RECENT -> statusFiltered.sortedByDescending { it.lastReadTimestamp }
+            SortOption.TITLE -> statusFiltered.sortedBy { it.title.lowercase() }
+            SortOption.PAGES -> statusFiltered.sortedByDescending { it.totalPages }
+        }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     // Search state
@@ -75,6 +89,10 @@ class BookViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setStatusFilter(status: ReadingStatus?) {
         _selectedStatusFilter.value = status
+    }
+
+    fun setSortOption(option: SortOption) {
+        _sortOption.value = option
     }
 
     fun onSearchQueryChanged(query: String) {

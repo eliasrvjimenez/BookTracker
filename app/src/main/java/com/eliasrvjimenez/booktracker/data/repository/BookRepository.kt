@@ -1,6 +1,8 @@
 package com.eliasrvjimenez.booktracker.data.repository
 
+import android.content.Context
 import android.util.Log
+import androidx.glance.appwidget.updateAll
 import com.eliasrvjimenez.booktracker.data.api.GoogleBooksApi
 import com.eliasrvjimenez.booktracker.data.api.ImageLinks
 import com.eliasrvjimenez.booktracker.data.api.OpenLibraryApi
@@ -10,6 +12,7 @@ import com.eliasrvjimenez.booktracker.data.db.BookDao
 import com.eliasrvjimenez.booktracker.data.db.BookEntity
 import com.eliasrvjimenez.booktracker.data.db.ChapterEntity
 import com.eliasrvjimenez.booktracker.data.db.ReadingStatus
+import com.eliasrvjimenez.booktracker.data.widget.BookTrackerWidget
 import kotlinx.coroutines.flow.Flow
 
 data class ChapterProgressInfo(
@@ -26,6 +29,7 @@ data class ChapterProgressInfo(
 class BookRepository(
     private val api: GoogleBooksApi,
     private val dao: BookDao,
+    private val context: Context? = null,
     private val openLibraryApi: OpenLibraryApi = OpenLibraryApi.create()
 ) {
 
@@ -36,6 +40,16 @@ class BookRepository(
     fun getBookById(id: String): Flow<BookEntity?> = dao.getBookById(id)
 
     fun getChaptersForBook(bookId: String): Flow<List<ChapterEntity>> = dao.getChaptersForBook(bookId)
+
+    private suspend fun notifyWidgetUpdate() {
+        context?.let {
+            try {
+                BookTrackerWidget().updateAll(it)
+            } catch (e: Exception) {
+                Log.e("BookTrackerDebug", "Failed to refresh widget: ${e.localizedMessage}")
+            }
+        }
+    }
 
     suspend fun searchRemoteBooks(query: String): Result<List<VolumeItem>> {
         Log.d("BookTrackerDebug", "searchRemoteBooks starting for query: '$query'")
@@ -125,6 +139,7 @@ class BookRepository(
             ?: info?.imageLinks?.smallThumbnail?.replace("http://", "https://")
             ?: ""
 
+        val now = System.currentTimeMillis()
         val book = BookEntity(
             id = volumeItem.id,
             title = info?.title ?: "Unknown Title",
@@ -134,11 +149,14 @@ class BookRepository(
             totalPages = pages,
             totalChapters = estimatedChapters,
             currentPage = 0,
-            readingStatus = status
+            readingStatus = status,
+            addedTimestamp = now,
+            lastReadTimestamp = now
         )
 
         dao.insertBook(book)
         generateDefaultChapters(book.id, pages, estimatedChapters)
+        notifyWidgetUpdate()
         return book
     }
 
@@ -153,15 +171,18 @@ class BookRepository(
 
         val updatedBook = book.copy(
             currentPage = clampedPage,
-            readingStatus = newStatus
+            readingStatus = newStatus,
+            lastReadTimestamp = System.currentTimeMillis()
         )
         dao.updateBook(updatedBook)
+        notifyWidgetUpdate()
     }
 
     suspend fun updateBookStatus(bookId: String, newStatus: ReadingStatus) {
         val book = dao.getBookByIdOneShot(bookId) ?: return
         val newPage = if (newStatus == ReadingStatus.FINISHED) book.totalPages else book.currentPage
-        dao.updateBook(book.copy(readingStatus = newStatus, currentPage = newPage))
+        dao.updateBook(book.copy(readingStatus = newStatus, currentPage = newPage, lastReadTimestamp = System.currentTimeMillis()))
+        notifyWidgetUpdate()
     }
 
     suspend fun updateBookStructure(bookId: String, newTotalPages: Int, newTotalChapters: Int) {
@@ -171,14 +192,17 @@ class BookRepository(
         val updatedBook = book.copy(
             totalPages = pages,
             totalChapters = chapters,
-            currentPage = book.currentPage.coerceAtMost(pages)
+            currentPage = book.currentPage.coerceAtMost(pages),
+            lastReadTimestamp = System.currentTimeMillis()
         )
         dao.updateBook(updatedBook)
         generateDefaultChapters(bookId, pages, chapters)
+        notifyWidgetUpdate()
     }
 
     suspend fun deleteBook(book: BookEntity) {
         dao.deleteBook(book)
+        notifyWidgetUpdate()
     }
 
     suspend fun generateDefaultChapters(bookId: String, totalPages: Int, totalChapters: Int) {
@@ -235,7 +259,8 @@ class BookRepository(
         val updatedBook = dao.getBookByIdOneShot(bookId)
         if (updatedBook != null) {
             val maxPage = customizedChapters.maxOfOrNull { it.endPage }?.takeIf { it > 0 } ?: updatedBook.totalPages
-            dao.updateBook(updatedBook.copy(totalChapters = customizedChapters.size, totalPages = maxPage))
+            dao.updateBook(updatedBook.copy(totalChapters = customizedChapters.size, totalPages = maxPage, lastReadTimestamp = System.currentTimeMillis()))
+            notifyWidgetUpdate()
         }
     }
 

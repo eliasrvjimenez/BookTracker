@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Book
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PlusOne
@@ -30,6 +31,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -57,6 +59,7 @@ import coil.compose.AsyncImage
 import com.eliasrvjimenez.booktracker.data.db.BookEntity
 import com.eliasrvjimenez.booktracker.data.db.ReadingStatus
 import com.eliasrvjimenez.booktracker.ui.BookViewModel
+import com.eliasrvjimenez.booktracker.ui.SortOption
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -65,7 +68,8 @@ fun LibraryScreen(
     onNavigateToSearch: () -> Unit,
     onNavigateToBookDetail: (String) -> Unit
 ) {
-    val books by viewModel.libraryBooks.collectAsState()
+    val books by viewModel.filteredAndSortedBooks.collectAsState()
+    val currentSortOption by viewModel.sortOption.collectAsState()
     var selectedTabIndex by remember { mutableIntStateOf(0) }
 
     val tabs = listOf("All", "Reading", "Want to Read", "Finished")
@@ -129,6 +133,54 @@ fun LibraryScreen(
                 }
             }
 
+            // Sort Selector
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "Sort:",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                FilterChip(
+                    selected = currentSortOption == SortOption.MOST_RECENT,
+                    onClick = { viewModel.setSortOption(SortOption.MOST_RECENT) },
+                    label = { Text("Most Recent") },
+                    leadingIcon = {
+                        if (currentSortOption == SortOption.MOST_RECENT) {
+                            Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(14.dp))
+                        }
+                    }
+                )
+
+                FilterChip(
+                    selected = currentSortOption == SortOption.TITLE,
+                    onClick = { viewModel.setSortOption(SortOption.TITLE) },
+                    label = { Text("Name") },
+                    leadingIcon = {
+                        if (currentSortOption == SortOption.TITLE) {
+                            Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(14.dp))
+                        }
+                    }
+                )
+
+                FilterChip(
+                    selected = currentSortOption == SortOption.PAGES,
+                    onClick = { viewModel.setSortOption(SortOption.PAGES) },
+                    label = { Text("Length") },
+                    leadingIcon = {
+                        if (currentSortOption == SortOption.PAGES) {
+                            Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(14.dp))
+                        }
+                    }
+                )
+            }
+
             if (filteredBooks.isEmpty()) {
                 Box(
                     modifier = Modifier
@@ -160,7 +212,7 @@ fun LibraryScreen(
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(16.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     items(filteredBooks, key = { it.id }) { book ->

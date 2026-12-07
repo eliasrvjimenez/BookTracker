@@ -11,10 +11,16 @@ import kotlinx.coroutines.flow.Flow
 @Dao
 interface BookDao {
 
-    @Query("SELECT * FROM books ORDER BY addedTimestamp DESC")
+    @Query("SELECT * FROM books ORDER BY lastReadTimestamp DESC")
     fun getAllBooks(): Flow<List<BookEntity>>
 
-    @Query("SELECT * FROM books WHERE readingStatus = :status ORDER BY addedTimestamp DESC")
+    @Query("SELECT * FROM books ORDER BY lastReadTimestamp DESC LIMIT 1")
+    fun getMostRecentBook(): Flow<BookEntity?>
+
+    @Query("SELECT * FROM books ORDER BY lastReadTimestamp DESC LIMIT 1")
+    suspend fun getMostRecentBookOneShot(): BookEntity?
+
+    @Query("SELECT * FROM books WHERE readingStatus = :status ORDER BY lastReadTimestamp DESC")
     fun getBooksByStatus(status: ReadingStatus): Flow<List<BookEntity>>
 
     @Query("SELECT * FROM books WHERE id = :id")
